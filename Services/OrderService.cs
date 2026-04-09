@@ -1,11 +1,12 @@
 ﻿using ProvaPub.Models;
 using ProvaPub.Repository;
+using ProvaPub.Services.Payments;
 
 namespace ProvaPub.Services
 {
-	public class OrderService
-	{
-        TestDbContext _ctx;
+    public class OrderService
+    {
+        private readonly TestDbContext _ctx;
 
         public OrderService(TestDbContext ctx)
         {
@@ -13,32 +14,31 @@ namespace ProvaPub.Services
         }
 
         public async Task<Order> PayOrder(string paymentMethod, decimal paymentValue, int customerId)
-		{
-			if (paymentMethod == "pix")
-			{
-				//Faz pagamento...
-			}
-			else if (paymentMethod == "creditcard")
-			{
-				//Faz pagamento...
-			}
-			else if (paymentMethod == "paypal")
-			{
-				//Faz pagamento...
-			}
-
-			return await InsertOrder(new Order() //Retorna o pedido para o controller
-            {
-                Value = paymentValue
-            });
-
-
-		}
-
-		public async Task<Order> InsertOrder(Order order)
         {
-			//Insere pedido no banco de dados
-			return (await _ctx.Orders.AddAsync(order)).Entity;
+            var paymentStrategy = PaymentFactory.Create(paymentMethod);
+
+            var success = await paymentStrategy.Pay(paymentValue);
+
+            if (!success)
+                throw new Exception("Pagamento não aprovado");
+
+            var order = new Order
+            {
+                CustomerId = customerId,
+                Value = paymentValue,
+                OrderDate = DateTime.UtcNow 
+            };
+
+            return await InsertOrder(order);
         }
-	}
+
+        public async Task<Order> InsertOrder(Order order)
+        {
+            var entity = (await _ctx.Orders.AddAsync(order)).Entity;
+
+            await _ctx.SaveChangesAsync(); 
+
+            return entity;
+        }
+    }
 }

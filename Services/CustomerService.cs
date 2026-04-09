@@ -1,51 +1,89 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using ProvaPub.Models;
 using ProvaPub.Repository;
+using ProvaPub.Services.Abstractions;
 
 namespace ProvaPub.Services
 {
     public class CustomerService
     {
-        TestDbContext _ctx;
+        private readonly TestDbContext _ctx;
+        private readonly IDateTimeProvider _dateTime;
 
-        public CustomerService(TestDbContext ctx)
+        // 🔥 Construtor principal (usado pelo DI)
+        public CustomerService(TestDbContext ctx, IDateTimeProvider dateTime)
         {
             _ctx = ctx;
+            _dateTime = dateTime;
+        }
+
+        // 🔥 Construtor de compatibilidade (não quebra Parte2)
+        public CustomerService(TestDbContext ctx)
+            : this(ctx, new DateTimeProvider())
+        {
         }
 
         public CustomerList ListCustomers(int page)
         {
-            return new CustomerList() { HasNext = false, TotalCount = 10, Customers = _ctx.Customers.ToList() };
+            
+            const int pageSize = 10;
+
+            if (page < 1) page = 1;
+
+            var totalCount = _ctx.Customers.Count();
+
+            var customers = _ctx.Customers
+                .OrderBy(c => c.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            bool hasNext = (page * pageSize) < totalCount;
+
+            return new CustomerList()
+            {
+                Customers = customers,
+                TotalCount = totalCount,
+                HasNext = hasNext
+            };
         }
 
         public async Task<bool> CanPurchase(int customerId, decimal purchaseValue)
         {
-            if (customerId <= 0) throw new ArgumentOutOfRangeException(nameof(customerId));
+            if (customerId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(customerId));
 
-            if (purchaseValue <= 0) throw new ArgumentOutOfRangeException(nameof(purchaseValue));
+            if (purchaseValue <= 0)
+                throw new ArgumentOutOfRangeException(nameof(purchaseValue));
 
-            //Business Rule: Non registered Customers cannot purchase
             var customer = await _ctx.Customers.FindAsync(customerId);
-            if (customer == null) throw new InvalidOperationException($"Customer Id {customerId} does not exists");
+            if (customer == null)
+                throw new InvalidOperationException($"Customer Id {customerId} does not exists");
 
-            //Business Rule: A customer can purchase only a single time per month
-            var baseDate = DateTime.UtcNow.AddMonths(-1);
-            var ordersInThisMonth = await _ctx.Orders.CountAsync(s => s.CustomerId == customerId && s.OrderDate >= baseDate);
-            if (ordersInThisMonth > 0)
+            var now = _dateTime.UtcNow.ToLocalTime();
+
+            // Regra 1: compra no último mês
+            var baseDate = now.AddMonths(-1);
+            var ordersInMonth = await _ctx.Orders
+                .CountAsync(o => o.CustomerId == customerId && o.OrderDate >= baseDate);
+
+            if (ordersInMonth > 0)
                 return false;
 
-            //Business Rule: A customer that never bought before can make a first purchase of maximum 100,00
-            var haveBoughtBefore = await _ctx.Customers.CountAsync(s => s.Id == customerId && s.Orders.Any());
-            if (haveBoughtBefore == 0 && purchaseValue > 100)
+            // Regra 2: primeira compra > 100
+            var hasBoughtBefore = await _ctx.Customers
+                .AnyAsync(c => c.Id == customerId && c.Orders.Any());
+
+            if (!hasBoughtBefore && purchaseValue > 100)
                 return false;
 
-            //Business Rule: A customer can purchases only during business hours and working days
-            if (DateTime.UtcNow.Hour < 8 || DateTime.UtcNow.Hour > 18 || DateTime.UtcNow.DayOfWeek == DayOfWeek.Saturday || DateTime.UtcNow.DayOfWeek == DayOfWeek.Sunday)
+            // Regra 3: horário comercial
+            if (now.Hour < 8 || now.Hour > 18 ||
+                now.DayOfWeek == DayOfWeek.Saturday ||
+                now.DayOfWeek == DayOfWeek.Sunday)
                 return false;
-
 
             return true;
         }
-
     }
 }

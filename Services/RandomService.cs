@@ -17,13 +17,27 @@ namespace ProvaPub.Services
 
             _ctx = new TestDbContext(contextOptions);
         }
-        public async Task<int> GetRandom()
-		{
-            var number =  new Random(seed).Next(100);
-            _ctx.Numbers.Add(new RandomNumber() { Number = number });
-            _ctx.SaveChanges();
-			return number;
-		}
+        private static readonly Random _random = new Random();
 
-	}
+        public async Task<int> GetRandom()
+        {
+            int number;
+            bool exists;
+
+            do
+            {
+                number = Random.Shared.Next(1, 100);
+
+                exists = await _ctx.Numbers
+                    .AnyAsync(n => n.Number == number);
+
+            } while (exists);
+
+            _ctx.Numbers.Add(new RandomNumber() { Number = number });
+            await _ctx.SaveChangesAsync();
+
+            return number;
+        }
+
+    }
 }
